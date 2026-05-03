@@ -152,14 +152,54 @@ function resolveAllAttention(events, context) {
             'expected `insideSpan` to be populated'
           )
 
-          // Between.
+          // Between. The default `insideSpan.null` resolvers (attention and
+          // resolveText) only do work if the slice contains either an
+          // attentionSequence open token or two adjacent data events that
+          // need merging. When neither is present and no extensions have
+          // added more resolvers, the recursive resolveAll is observably a
+          // no-op, so push the events directly and skip the slice copy plus
+          // the recursive iteration. Extensions add resolvers that may do
+          // arbitrary work, so fall back to the original path when
+          // resolveAll has more than the two default entries.
+          let hasInnerWork =
+            context.parser.constructs.insideSpan.null.length > 2
+          if (!hasInnerWork) {
+            let previousDataExit = false
+            let probeIndex = open
+            while (++probeIndex < index) {
+              const probe = events[probeIndex]
+              if (
+                probe[0] === 'enter' &&
+                probe[1].type === 'attentionSequence'
+              ) {
+                hasInnerWork = true
+                break
+              }
+
+              if (
+                probe[0] === 'enter' &&
+                probe[1].type === types.data &&
+                previousDataExit
+              ) {
+                hasInnerWork = true
+                break
+              }
+
+              previousDataExit =
+                probe[0] === 'exit' && probe[1].type === types.data
+            }
+          }
+
+          const between = events.slice(open + 1, index)
           nextEvents = push(
             nextEvents,
-            resolveAll(
-              context.parser.constructs.insideSpan.null,
-              events.slice(open + 1, index),
-              context
-            )
+            hasInnerWork
+              ? resolveAll(
+                  context.parser.constructs.insideSpan.null,
+                  between,
+                  context
+                )
+              : between
           )
 
           // Closing.
